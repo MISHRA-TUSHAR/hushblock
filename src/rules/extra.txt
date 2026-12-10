@@ -1,0 +1,26 @@
+! Hushblock's own filters, in uBO syntax. Compiled like any other list.
+! Spotify web player. Ads are removed from the play queue by content/spotify-main.js.
+! Do NOT block spclient ad endpoints: it interferes with the player. Instead, any ad audio
+! that still loads is swapped for a 1 s silent clip so the ad ends immediately.
+||2mdn.net^$media,redirect=noop-1s.mp4,domain=open.spotify.com,important
+||amillionads.com^$media,redirect=noop-1s.mp4,domain=open.spotify.com,important
+@@||spclient.wg.spotify.com^$xmlhttprequest,domain=open.spotify.com
+open.spotify.com##[data-testid="embedded-ad"]
+open.spotify.com##[data-testid="home-ad-card"]
+open.spotify.com##[data-testid="billboard-ad"]
+! YouTube: belt-and-braces on top of uBO's own rules
+||youtube.com/pagead/
+||youtube.com/api/stats/ads
+||youtube.com/get_midroll_
+||youtube.com/pcs/activeview
+||youtube.com/youtubei/v1/player/ad_break
+||youtube.com/get_video_info?*adunit
+www.youtube.com,m.youtube.com##ytd-ad-slot-renderer
+www.youtube.com,m.youtube.com##ytd-in-feed-ad-layout-renderer
+www.youtube.com,m.youtube.com##ytd-rich-item-renderer:has(ytd-ad-slot-renderer)
+www.youtube.com,m.youtube.com###player-ads
+www.youtube.com,m.youtube.com###masthead-ad
+www.youtube.com,m.youtube.com##.ytp-ad-overlay-container
+! YouTube anti-adblock popup ("Ad blockers are not allowed on YouTube")
+www.youtube.com,m.youtube.com##ytd-enforcement-message-view-model
+www.youtube.com,m.youtube.com##tp-yt-paper-dialog:has(ytd-enforcement-message-view-model)

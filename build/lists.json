@@ -1,0 +1,20 @@
+[
+  { "id": "ubo-filters", "name": "uBlock filters", "trusted": true, "enabled": true,
+    "urls": ["https://ublockorigin.github.io/uAssets/filters/filters.txt"] },
+  { "id": "ubo-quick-fixes", "name": "uBlock quick fixes", "trusted": true, "enabled": true,
+    "urls": ["https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt"] },
+  { "id": "ubo-unbreak", "name": "uBlock unbreak", "trusted": true, "enabled": true,
+    "urls": ["https://ublockorigin.github.io/uAssets/filters/unbreak.txt"] },
+  { "id": "ubo-privacy", "name": "uBlock privacy", "trusted": true, "enabled": true,
+    "urls": ["https://ublockorigin.github.io/uAssets/filters/privacy.txt"] },
+  { "id": "ubo-badware", "name": "uBlock badware risks", "trusted": true, "enabled": true,
+    "urls": ["https://ublockorigin.github.io/uAssets/filters/badware.txt"] },
+  { "id": "easylist", "name": "EasyList", "trusted": false, "enabled": true,
+    "urls": ["https://easylist.to/easylist/easylist.txt"] },
+  { "id": "easyprivacy", "name": "EasyPrivacy", "trusted": false, "enabled": true,
+    "urls": ["https://easylist.to/easylist/easyprivacy.txt"] },
+  { "id": "pgl", "name": "Peter Lowe's ad and tracking server list", "trusted": false, "enabled": true,
+    "urls": ["https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext"] },
+  { "id": "hushblock-extra", "name": "Hushblock extras", "trusted": true, "enabled": true,
+    "urls": ["file:src/rules/extra.txt"] }
+]

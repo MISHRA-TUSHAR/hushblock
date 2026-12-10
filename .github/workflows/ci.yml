@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '0 6 * * 1'   # weekly: catch filter-list changes that break the build
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build (downloads filter lists)
+        run: npm run build
+      - name: Test
+        run: npm test
+      - name: Upload unpacked extension
+        uses: actions/upload-artifact@v4
+        with:
+          name: hushblock-dist
+          path: dist/

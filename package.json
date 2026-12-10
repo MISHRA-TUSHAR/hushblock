@@ -1,0 +1,27 @@
+{
+  "name": "hushblock",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Open-source Manifest V3 ad blocker for Chrome: compiles uBlock Origin / EasyList filter lists to declarativeNetRequest, with YouTube and Spotify ad removal.",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "adblock",
+    "chrome-extension",
+    "manifest-v3",
+    "declarativenetrequest",
+    "youtube",
+    "spotify",
+    "ublock",
+    "easylist"
+  ],
+  "scripts": {
+    "build": "node build/compile.mjs",
+    "build:offline": "node build/compile.mjs --offline",
+    "test": "node test/validate-rules.mjs && node test/scriptlets.test.mjs && node test/spotify.test.mjs && node test/youtube.test.mjs",
+    "icons": "python3 tools/make-icons.py"
+  }
+}
