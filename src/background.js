@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Hushblock contributors
 // Hushblock background service worker.
-// - Enables/disables the compiled static DNR rulesets
+// - Enables/disables the compiled static DNR rulesets (regional lists by browser locale)
 // - Adds regex filters as dynamic rules (Chrome caps regex rules, so they can't all be static)
 // - Registers scriptlet + cosmetic content scripts, honouring the per-site allowlist
 // - Answers cosmetic requests from content scripts with scripting.insertCSS
+// - Closes popup/popunder ad tabs matched by $popup filters
 
 const ALLOWLIST_RULE_ID = 1;
 const REGEX_RULE_BASE = 1000;
@@ -16,31 +17,86 @@ const STATIC_SCRIPTS = [
   { id: 'spotify', js: ['content/spotify.js'], matches: ['*://open.spotify.com/*'], runAt: 'document_idle' },
 ];
 
+const getJSON = async p => (await fetch(chrome.runtime.getURL(p))).json();
+const hostOf = url => { try { return new URL(url).hostname; } catch { return ''; } };
+
 // ---------------------------------------------------------------------------- settings
 
+// lists: { [listId]: true | false } explicit user choices; missing = default
+// (core lists on, regional lists on when they match the browser's languages/countries).
 async function getSettings() {
-  const s = await chrome.storage.local.get(['enabled', 'allowlist', 'disabledLists']);
-  return { enabled: s.enabled !== false, allowlist: s.allowlist || [], disabledLists: s.disabledLists || [] };
+  const s = await chrome.storage.local.get(['enabled', 'allowlist', 'lists', 'disabledLists']);
+  const lists = s.lists || {};
+  if (s.disabledLists) { // migrate pre-1.1 setting
+    for (const id of s.disabledLists) lists[id] = false;
+    chrome.storage.local.set({ lists }).then(() => chrome.storage.local.remove('disabledLists'));
+  }
+  return { enabled: s.enabled !== false, allowlist: s.allowlist || [], lists };
 }
 
-const getJSON = async p => (await fetch(chrome.runtime.getURL(p))).json();
+let metaPromise = null;
+const listMeta = () => (metaPromise ||= getJSON('stats.json').then(s => s.lists));
+
+async function localeCodes() {
+  const tags = new Set([chrome.i18n.getUILanguage(), ...(navigator.languages || [])]);
+  try { for (const l of await chrome.i18n.getAcceptLanguages()) tags.add(l); } catch { /* */ }
+  const langs = new Set(), countries = new Set();
+  for (const t of tags) {
+    const [lang, country] = String(t).toLowerCase().replace('_', '-').split('-');
+    if (lang) langs.add(lang);
+    if (country && country.length === 2) countries.add(country);
+  }
+  return { langs, countries };
+}
+
+function defaultOn(meta, locale) {
+  if (!meta.region) return true;
+  return meta.region.some(l => locale.langs.has(l)) || (meta.countries || []).some(c => locale.countries.has(c));
+}
+
+async function enabledLists(settings) {
+  const meta = await listMeta();
+  const locale = await localeCodes();
+  return Object.keys(meta).filter(id => settings.lists[id] ?? defaultOn(meta[id], locale));
+}
 
 // ---------------------------------------------------------------------------- cosmetic data
 
-let dataPromise = null;
-function loadData() {
-  dataPromise ||= (async () => {
-    const [generic, specific, off] = await Promise.all([
+let dataPromise = null, dataKey = '';
+
+function mergeCosmetic(into, part) {
+  for (const [k, sels] of Object.entries(part.generic.keyed)) (into.keyed[k] ||= []).push(...sels);
+  into.highCSS.push(...part.generic.high);
+  for (const [h, e] of Object.entries(part.specific)) {
+    const t = (into.specific[h] ||= {});
+    for (const f of ['h', 'u', 's', 'p']) if (e[f]) (t[f] ||= []).push(...e[f]);
+  }
+}
+
+function loadData(regionalIds = []) {
+  const key = regionalIds.slice().sort().join(',');
+  if (dataPromise && key === dataKey) return dataPromise;
+  dataKey = key;
+  dataPromise = (async () => {
+    const [generic, specific, off, regionalIndex] = await Promise.all([
       getJSON('cosmetic/generic.json'), getJSON('cosmetic/specific.json'), getJSON('cosmetic/off.json'),
+      getJSON('cosmetic/regional/index.json'),
     ]);
-    return {
-      keyed: generic.keyed,
-      highCSS: generic.high,
-      specific,
-      off: { generic: new Set(off.generic), specific: new Set(off.specific), all: new Set(off.all) },
-    };
+    const data = { keyed: generic.keyed, highCSS: generic.high, specific };
+    for (const id of regionalIds) {
+      if (regionalIndex[id]) mergeCosmetic(data, await getJSON(regionalIndex[id]));
+    }
+    data.off = { generic: new Set(off.generic), specific: new Set(off.specific), all: new Set(off.all) };
+    return data;
   })();
   return dataPromise;
+}
+
+async function currentData() {
+  const settings = await getSettings();
+  const meta = await listMeta();
+  const ids = (await enabledLists(settings)).filter(id => meta[id].region);
+  return loadData(ids);
 }
 
 function hostCandidates(hostname) {
@@ -55,7 +111,6 @@ function hostCandidates(hostname) {
 
 const anyIn = (set, cands) => cands.some(c => set.has(c));
 const toCSS = sels => sels.map(s => `${s}{display:none!important}`).join('\n');
-const hostOf = url => { try { return new URL(url).hostname; } catch { return ''; } };
 
 function frameHost(sender) {
   const h = hostOf(sender.url || '');
@@ -74,7 +129,7 @@ async function cosmeticInit(sender) {
   const tabCands = hostCandidates(hostOf(sender.tab.url || ''));
   if (settings.allowlist.some(a => cands.includes(a) || tabCands.includes(a))) return null;
 
-  const d = await loadData();
+  const d = await currentData();
   if (anyIn(d.off.all, cands)) return null;
 
   const unhide = new Set();
@@ -102,7 +157,7 @@ async function cosmeticInit(sender) {
 }
 
 async function cosmeticGeneric(sender, keys) {
-  const d = await loadData();
+  const d = await currentData();
   const unhide = frameUnhide.get(`${sender.tab.id}:${sender.frameId}`) || new Set();
   const sels = [];
   for (const k of keys) {
@@ -118,6 +173,81 @@ function insertCSS(sender, css) {
   }).catch(() => {});
 }
 
+// ---------------------------------------------------------------------------- popup blocking
+
+// Approximate registrable domain, good enough for first/third-party checks.
+const SLD = new Set(['co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'go', 'gob', 'nic', 'mil']);
+function siteOf(host) {
+  const p = host.split('.');
+  if (p.length > 2 && p[p.length - 1].length === 2 && SLD.has(p[p.length - 2])) return p.slice(-3).join('.');
+  return p.slice(-2).join('.');
+}
+const hostIn = (host, d) => host === d || host.endsWith('.' + d);
+
+let popupPromise = null, popupKey = '';
+async function popupEntries(settings) {
+  const ids = await enabledLists(settings);
+  const key = ids.join(',');
+  if (popupPromise && key === popupKey) return popupPromise;
+  popupKey = key;
+  const on = new Set(ids);
+  popupPromise = getJSON('rulesets/popup.json').then(all => all.filter(e => on.has(e.l)).map(e => {
+    if (e.r) { try { e.re = new RegExp(e.r, e.c ? '' : 'i'); } catch { e.re = /(?!)/; } }
+    return e;
+  }));
+  return popupPromise;
+}
+
+// true = close the tab. Precedence: $important block > allow (@@) > block.
+function popupVerdict(url, openerUrl, entries) {
+  let u;
+  try { u = new URL(url); } catch { return false; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+  const host = u.hostname, ohost = hostOf(openerUrl);
+  const third = siteOf(host) !== siteOf(ohost);
+  let block = false, allow = false;
+  for (const e of entries) {
+    if (e.d && !e.d.some(d => hostIn(ohost, d))) continue;
+    if (e.x && e.x.some(d => hostIn(ohost, d))) continue;
+    if (e.t === 3 && !third) continue;
+    if (e.t === 1 && third) continue;
+    if (e.h) { if (!hostIn(host, e.h)) continue; }
+    else if (e.re && !e.re.test(url)) continue;
+    if (e.a) allow = true;
+    else if (e.i) return true;
+    else block = true;
+  }
+  return block && !allow;
+}
+
+const newTabs = new Map(); // tabId -> { opener, openerTab, until }
+
+async function checkPopup(tabId, url) {
+  const t = newTabs.get(tabId);
+  if (!t) return;
+  if (Date.now() > t.until) { newTabs.delete(tabId); return; }
+  if (!url || url.startsWith('about:')) return;
+  const settings = await getSettings();
+  if (!settings.enabled) return;
+  const ocands = hostCandidates(hostOf(t.opener));
+  if (settings.allowlist.some(a => ocands.includes(a))) return;
+  if (!popupVerdict(url, t.opener, await popupEntries(settings))) return;
+  newTabs.delete(tabId);
+  await chrome.tabs.remove(tabId).catch(() => {});
+  const { popupCounts = {} } = await chrome.storage.session.get('popupCounts');
+  popupCounts[t.openerTab] = (popupCounts[t.openerTab] || 0) + 1;
+  chrome.storage.session.set({ popupCounts });
+}
+
+chrome.webNavigation.onCreatedNavigationTarget.addListener(async d => {
+  const opener = await chrome.tabs.get(d.sourceTabId).catch(() => null);
+  if (!opener || !opener.url) return;
+  newTabs.set(d.tabId, { opener: opener.url, openerTab: d.sourceTabId, until: Date.now() + 10000 });
+  checkPopup(d.tabId, d.url);
+});
+chrome.webNavigation.onBeforeNavigate.addListener(d => { if (d.frameId === 0) checkPopup(d.tabId, d.url); });
+chrome.webNavigation.onCommitted.addListener(d => { if (d.frameId === 0) checkPopup(d.tabId, d.url); });
+
 // ---------------------------------------------------------------------------- sync
 
 let syncing = Promise.resolve();
@@ -127,20 +257,26 @@ async function doSync() {
   const settings = await getSettings();
   const manifest = chrome.runtime.getManifest();
   const allIds = manifest.declarative_net_request.rule_resources.map(r => r.id);
+  const on = new Set(settings.enabled ? await enabledLists(settings) : []);
+  dataPromise = null; popupPromise = null;
 
   // 1. Static rulesets
-  const want = settings.enabled ? allIds.filter(id => !settings.disabledLists.includes(id)) : [];
+  const want = allIds.filter(id => on.has(id));
   const current = await chrome.declarativeNetRequest.getEnabledRulesets();
+  const toEnable = want.filter(id => !current.includes(id));
+  await chrome.declarativeNetRequest.updateEnabledRulesets({ disableRulesetIds: current.filter(id => !want.includes(id)) });
   try {
-    await chrome.declarativeNetRequest.updateEnabledRulesets({
-      enableRulesetIds: want.filter(id => !current.includes(id)),
-      disableRulesetIds: current.filter(id => !want.includes(id)),
-    });
+    await chrome.declarativeNetRequest.updateEnabledRulesets({ enableRulesetIds: toEnable });
   } catch (e) {
-    console.warn('Hushblock: could not enable every ruleset (static rule budget?)', e);
+    // Over the static rule budget: enable lists one by one (core lists come first) and keep
+    // as many as fit.
+    for (const id of toEnable) {
+      try { await chrome.declarativeNetRequest.updateEnabledRulesets({ enableRulesetIds: [id] }); }
+      catch { console.warn(`Hushblock: no rule budget left for list ${id}`); }
+    }
   }
 
-  // 2. Dynamic rules: allowlist + validated regex filters
+  // 2. Dynamic rules: allowlist + validated regex filters from enabled lists
   const dynamic = [];
   if (settings.allowlist.length) {
     dynamic.push({ id: ALLOWLIST_RULE_ID, priority: 1000000, action: { type: 'allowAllRequests' },
@@ -150,12 +286,13 @@ async function doSync() {
     const regexRules = await getJSON('rulesets/regex.json');
     const cap = Math.floor((chrome.declarativeNetRequest.MAX_NUMBER_OF_REGEX_RULES || 1000) * 0.9);
     let id = REGEX_RULE_BASE;
-    for (const r of regexRules) {
+    for (const { list, rule } of regexRules) {
       if (id - REGEX_RULE_BASE >= cap) break;
+      if (!on.has(list)) continue;
       const ok = await chrome.declarativeNetRequest.isRegexSupported({
-        regex: r.condition.regexFilter, isCaseSensitive: !!r.condition.isUrlFilterCaseSensitive,
+        regex: rule.condition.regexFilter, isCaseSensitive: !!rule.condition.isUrlFilterCaseSensitive,
       });
-      if (ok.isSupported) dynamic.push({ ...r, id: id++ });
+      if (ok.isSupported) dynamic.push({ ...rule, id: id++ });
     }
   }
   const existing = await chrome.declarativeNetRequest.getDynamicRules();
@@ -190,8 +327,8 @@ async function doSync() {
 }
 
 // ---------------------------------------------------------------------------- auto-update
-// The weekly build (LaunchAgent) rewrites dist/ on disk. An unpacked extension serves its
-// files straight from disk, so stats.json shows the new build; reload to apply it.
+// A rebuild rewrites dist/ on disk. An unpacked extension serves its files straight from
+// disk, so stats.json shows the new build; reload to apply it.
 
 const UPDATE_ALARM = 'check-build';
 const builtAt = getJSON('stats.json').then(s => s.builtAt, () => null);
@@ -211,7 +348,7 @@ chrome.alarms.onAlarm.addListener(a => { if (a.name === UPDATE_ALARM) checkForNe
 chrome.runtime.onInstalled.addListener(() => sync());
 chrome.runtime.onStartup.addListener(() => sync());
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && ('enabled' in changes || 'allowlist' in changes || 'disabledLists' in changes)) sync();
+  if (area === 'local' && ('enabled' in changes || 'allowlist' in changes || 'lists' in changes)) sync();
 });
 
 // ---------------------------------------------------------------------------- messages
@@ -219,7 +356,16 @@ chrome.storage.onChanged.addListener((changes, area) => {
 const mutedByUs = new Set();
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (!msg || !sender.tab) return;
+  if (!msg) return;
+  if (msg.type === 'list-state' && !sender.tab) { // from the popup
+    getSettings().then(async s => {
+      const meta = await listMeta();
+      const on = new Set(await enabledLists(s));
+      reply(Object.fromEntries(Object.keys(meta).map(id => [id, on.has(id)])));
+    });
+    return true;
+  }
+  if (!sender.tab) return;
   switch (msg.type) {
     case 'cosmetic-init':
       cosmeticInit(sender).then(reply, () => reply(null));
@@ -236,7 +382,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
 });
 
-chrome.tabs.onRemoved.addListener(id => {
+chrome.tabs.onRemoved.addListener(async id => {
   mutedByUs.delete(id);
+  newTabs.delete(id);
   for (const k of frameUnhide.keys()) if (k.startsWith(`${id}:`)) frameUnhide.delete(k);
+  const { popupCounts } = await chrome.storage.session.get('popupCounts');
+  if (popupCounts && popupCounts[id]) { delete popupCounts[id]; chrome.storage.session.set({ popupCounts }); }
 });
+
+// Exposed for tests (no effect in the extension).
+globalThis.__hushblockTest = { popupVerdict, siteOf, defaultOn, mergeCosmetic };

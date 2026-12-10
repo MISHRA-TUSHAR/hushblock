@@ -79,7 +79,26 @@ for (const res of manifest.declarative_net_request.rule_resources) {
     if (errs.length) { bad++; if (bad <= 15) console.log(res.id, JSON.stringify(r).slice(0, 160), '->', errs.join('; ')); }
   }
 }
+const lists = new Set(manifest.declarative_net_request.rule_resources.map(r => r.id));
 const regex = JSON.parse(fs.readFileSync(path.join(DIST, 'rulesets/regex.json'), 'utf8'));
-for (const r of regex) { const errs = check({ ...r, id: 1 }, false); if (errs.length) { bad++; if (bad <= 15) console.log('regex', JSON.stringify(r).slice(0, 160), '->', errs.join('; ')); } }
-console.log(`checked ${total} static + ${regex.length} regex rules, ${bad} invalid`);
+for (const { list, rule } of regex) {
+  const errs = check({ ...rule, id: 1 }, false);
+  if (!lists.has(list)) errs.push(`unknown list ${list}`);
+  if (errs.length) { bad++; if (bad <= 15) console.log('regex', JSON.stringify(rule).slice(0, 160), '->', errs.join('; ')); }
+}
+// Popup filters: every entry needs a list, and a host, a valid regex or a domain scope.
+const popups = JSON.parse(fs.readFileSync(path.join(DIST, 'rulesets/popup.json'), 'utf8'));
+for (const p of popups) {
+  const errs = [];
+  if (!lists.has(p.l)) errs.push('unknown list');
+  if (!p.h && !p.r && !p.d) errs.push('unscoped');
+  if (p.h && !HOST.test(p.h)) errs.push('bad host');
+  if (p.r) { try { new RegExp(p.r); } catch { errs.push('bad regex'); } }
+  if (errs.length) { bad++; if (bad <= 15) console.log('popup', JSON.stringify(p).slice(0, 160), '->', errs.join('; ')); }
+}
+// Static rule budget: Chrome guarantees 30,000 enabled static rules per extension.
+const enabledByDefault = manifest.declarative_net_request.rule_resources.filter(r => r.enabled)
+  .reduce((a, r) => a + JSON.parse(fs.readFileSync(path.join(DIST, r.path), 'utf8')).length, 0);
+if (enabledByDefault > 30000) { bad++; console.log(`default-enabled static rules ${enabledByDefault} exceed 30000`); }
+console.log(`checked ${total} static + ${regex.length} regex rules + ${popups.length} popup filters, ${bad} invalid (default-enabled: ${enabledByDefault})`);
 process.exit(bad ? 1 : 0);

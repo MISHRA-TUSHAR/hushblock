@@ -13,6 +13,7 @@
   .big { font-size: 22px; font-weight: 600; }
   details { margin-top: 10px; }
   summary { cursor: pointer; color: var(--muted); }
+  details.sub { margin-left: 8px; }
   label.list { display: flex; justify-content: space-between; padding: 3px 0; font-size: 12px; }
   button { margin-top: 10px; width: 100%; padding: 6px; border: 1px solid var(--line); background: transparent; color: var(--fg); border-radius: 6px; cursor: pointer; }
   #host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
@@ -23,10 +24,15 @@
   <div class="row"><span>Blocking</span><input type="checkbox" id="enabled"></div>
   <div class="row"><span>On <b id="host">this site</b></span><input type="checkbox" id="site"></div>
   <div class="row"><span>Blocked on this tab</span><span class="big" id="count">–</span></div>
+  <div class="row"><span>Popups closed</span><span id="popups">0</span></div>
   <div class="muted" id="build"></div>
   <details>
     <summary>Filter lists</summary>
     <div id="lists"></div>
+    <details class="sub">
+      <summary>Regional lists <span class="muted" id="regional-on"></span></summary>
+      <div id="regional"></div>
+    </details>
   </details>
   <button id="reload">Reload tab</button>
   <script src="popup.js"></script>

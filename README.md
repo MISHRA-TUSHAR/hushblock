@@ -23,6 +23,11 @@
 - **Network blocking** with ~20,000 declarativeNetRequest rules compiled from uBlock filters,
   EasyList, EasyPrivacy, Peter Lowe's list and uBlock's badware/privacy/unbreak lists.
   These cover roughly 116,000 filters, because plain hostname filters are merged into shared rules.
+- **Popup and popunder ads**: about 5,800 `$popup` filters from the lists. Chrome's blocking
+  rules can't express them, so Hushblock watches new tabs and closes the ones that match.
+- **Regional lists**: 36 language and country lists (IndianList, EasyList Germany, RU AdList,
+  AdGuard Japanese, …). Lists matching your browser languages or country are turned on
+  automatically. You can switch any of them on or off in the popup.
 - **Element hiding**: site-specific and generic cosmetic filters, plus procedural filters
   (`:has-text()`, `:upward()`, `:xpath()`, `:remove()` and more).
 - **Scriptlets**: 40+ original implementations of the uBO scriptlets the lists use
@@ -32,7 +37,8 @@
   into the video stream (SSAP) are skipped, and the anti-adblock popup is suppressed.
 - **Spotify web player**: ads are removed from the play queue before they play. A silent clip
   stands in for any ad audio that still loads, and the tab is muted as a last resort.
-- **Popup**: global switch, per-site switch, blocked-request count, and per-list toggles.
+- **Toolbar popup**: global switch, per-site switch, blocked-request and closed-popup counts,
+  and per-list toggles.
 - **Privacy**: no telemetry, no remote configuration, no accounts. The only network traffic
   is the filter-list download at build time, on your machine.
 - **Zero dependencies**: the build and tests need only Node.js.
@@ -166,7 +172,9 @@ npm test
 - **YouTube and Spotify change often.** Rebuild for fresh lists. If ads come back,
   please [open an issue](../../issues).
 - **Spotify:** only the web player (`open.spotify.com`) is covered, not the desktop or mobile apps.
-- **Popups:** `$popup` filters can't be expressed in MV3 and are skipped.
+- **Popups:** a matching popup tab is closed right after it opens, so it may flash briefly.
+- **Rule budget:** Chrome allows about 30,000 static rules by default. Turning on many regional
+  lists at once can go over it. Lists that don't fit stay off, and a warning is logged.
 - **Unsupported scriptlets:** a few are missing. `npm run build` lists the ones the lists use that
   the library lacks.
 

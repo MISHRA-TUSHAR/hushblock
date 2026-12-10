@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0
+
+- Popup and popunder blocking: `$popup` filters are compiled and new tabs that match are
+  closed. The toolbar popup shows how many were closed on the current tab.
+- 36 regional filter lists, turned on by browser language or country. Each regional list
+  has its own network, regex, cosmetic and popup rules, so lists you turn off cost nothing.
+- Per-list settings now use `lists` storage (the old `disabledLists` is migrated).
+- If too many lists are on for Chrome's static rule budget, they are enabled one by one
+  and the ones that fit are kept.
+- New `webNavigation` permission (needed to see popup tabs).
+
 ## 1.0.0
 
 First public release.

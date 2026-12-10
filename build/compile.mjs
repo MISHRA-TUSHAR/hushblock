@@ -232,7 +232,7 @@ function compileNetwork(line, ctx) {
         break;
       }
       case 'badfilter': ctx.badfilter = true; break;
-      case 'popup': case 'popunder': throw new Unsupported('popup');
+      case 'popup': case 'popunder': ctx.popup = true; break;
       default: throw new Unsupported(`opt:${base}`);
     }
   }
@@ -257,6 +257,22 @@ function compileNetwork(line, ctx) {
     if (pattern) cond.urlFilter = pattern;
   }
   if (regex) cond.regexFilter = regex;
+
+  // Popup filters can't be DNR rules: the background closes matching new tabs instead.
+  if (ctx.popup) {
+    if (!cond.urlFilter && !regex && !cond.initiatorDomains) throw new Unsupported('popup-too-broad');
+    const p = { a: allow ? 1 : 0 };
+    if (important) p.i = 1;
+    const hm = cond.urlFilter && /^\|\|([a-z0-9.-]+)\^?$/.exec(cond.urlFilter);
+    if (hm && validHost(hm[1])) p.h = hm[1];
+    else if (regex) p.r = regex;
+    else if (cond.urlFilter) p.r = abpToRegex(cond.urlFilter);
+    if (matchCase) p.c = 1;
+    if (cond.initiatorDomains) p.d = cond.initiatorDomains;
+    if (cond.excludedInitiatorDomains) p.x = cond.excludedInitiatorDomains;
+    if (cond.domainType) p.t = cond.domainType === 'thirdParty' ? 3 : 1;
+    return { popup: p };
+  }
 
   // A filter with no pattern and no scoping would match the whole web.
   if (!cond.urlFilter && !regex && !cond.initiatorDomains && !cond.requestDomains)
@@ -305,6 +321,16 @@ function compileNetwork(line, ctx) {
   if (cond.resourceTypes && cond.resourceTypes.length === 0) throw new Unsupported('types');
 
   return { rule: { priority, action, condition: cond }, regex: !!regex, docAllow };
+}
+
+// ABP/uBO URL pattern -> JS RegExp source (used for popup filters, matched at runtime).
+function abpToRegex(f) {
+  let s = f, prefix = '', suffix = '';
+  if (s.startsWith('||')) { prefix = '^[a-z][a-z0-9+.-]*://(?:[^/?#]*\\.)?'; s = s.slice(2); }
+  else if (s.startsWith('|')) { prefix = '^'; s = s.slice(1); }
+  if (s.endsWith('|')) { suffix = '$'; s = s.slice(0, -1); }
+  const body = s.replace(/[.+?${}()[\]\\|]/g, '\\$&').replace(/\*/g, '.*').replace(/\^/g, '(?:[^\\w.%-]|$)');
+  return prefix + body + suffix;
 }
 
 // Merge `||host^` rules with identical everything-else into one requestDomains rule.
@@ -382,16 +408,26 @@ async function main() {
   const perList = new Map(); // id -> [{key, rule, regex}]
   const regexRules = [];
 
-  // cosmetic state
-  const genericHide = new Set();
+  // cosmetic state. Core lists share one store; each regional list gets its own, so the
+  // runtime can apply it only when that list is enabled.
   const genericUnhideAll = new Set();       // #@#sel with no domain: disable everywhere
-  const specific = new Map();               // host -> {hide:Set, unhide:Set, style:Set, proc:Set}
   const cosmeticOff = { generic: new Set(), specific: new Set(), all: new Set() };
-  const hostEntry = h => {
-    let e = specific.get(h);
-    if (!e) { e = { hide: new Set(), unhide: new Set(), style: new Set(), proc: new Set() }; specific.set(h, e); }
-    return e;
+  const stores = new Map();                 // 'core' | list id -> store
+  const storeFor = list => {
+    const key = list.region ? list.id : 'core';
+    let st = stores.get(key);
+    if (!st) {
+      const specific = new Map();           // host -> {hide:Set, unhide:Set, style:Set, proc:Set}
+      st = { genericHide: new Set(), specific, hostEntry: h => {
+        let e = specific.get(h);
+        if (!e) { e = { hide: new Set(), unhide: new Set(), style: new Set(), proc: new Set() }; specific.set(h, e); }
+        return e;
+      } };
+      stores.set(key, st);
+    }
+    return st;
   };
+  const popupEntries = [];                  // {key, list, p}
 
   // scriptlets: name -> Map(argsKey -> {args, inc:Set, exc:Set})
   const scriptlets = new Map();
@@ -406,7 +442,8 @@ async function main() {
       catch (e) { console.error(`! ${list.id}: ${e.message}`); }
     }
     const entries = [];
-    let net = 0, cos = 0, js = 0;
+    let net = 0, cos = 0, js = 0, pop = 0;
+    const { genericHide, hostEntry } = storeFor(list);
 
     for (const line of lines) {
       const cm = COSMETIC_SEP.exec(line);
@@ -476,6 +513,11 @@ async function main() {
         const ctx = {};
         const res = compileNetwork(line, ctx);
         if (res.cosmeticOff) { cosmeticOff[res.cosmeticOff.what].add(res.cosmeticOff.host); continue; }
+        if (res.popup) {
+          const key = line.replace(/(^|[$,])badfilter(?=,|$)/, '').replace(/[$,]$/, '');
+          if (ctx.badfilter) badfilters.add(key); else { popupEntries.push({ key, list: list.id, p: res.popup }); pop++; }
+          continue;
+        }
         if (res.docAllow) {
           const m = /^\|\|([a-z0-9.-]+)\^/.exec(res.rule.condition.urlFilter || '');
           if (m) cosmeticOff.all.add(m[1]);
@@ -489,7 +531,8 @@ async function main() {
       }
     }
     perList.set(list.id, entries);
-    stats.lists[list.id] = { name: list.name, lines: lines.length, network: net, cosmetic: cos, scriptlets: js };
+    stats.lists[list.id] = { name: list.name, region: list.region || null, countries: list.countries || null, lines: lines.length,
+      network: net, cosmetic: cos, scriptlets: js, popup: pop };
   }
 
   // ---- emit dist
@@ -505,7 +548,7 @@ async function main() {
     let plain = [];
     for (const e of entries) {
       if (badfilters.has(e.key)) { drop('badfilter'); continue; }
-      if (e.regex) regexRules.push(e.rule); else plain.push(e.rule);
+      if (e.regex) regexRules.push({ list: id, rule: e.rule }); else plain.push(e.rule);
     }
     plain = mergeHostRules(plain);
     // Deduplicate identical rules
@@ -513,39 +556,66 @@ async function main() {
     plain = plain.filter(r => { const k = JSON.stringify(r); if (seen.has(k)) return false; seen.add(k); return true; });
     plain.forEach((r, i) => { r.id = i + 1; });
     fs.writeFileSync(path.join(DIST, 'rulesets', `${id}.json`), JSON.stringify(plain));
-    ruleResources.push({ id, enabled: true, path: `rulesets/${id}.json` });
+    // Regional rulesets start disabled; the background enables them by browser language.
+    ruleResources.push({ id, enabled: !stats.lists[id].region, path: `rulesets/${id}.json` });
     stats.lists[id].dnrRules = plain.length;
   }
   // Regex rules: uBO lists first, they are best maintained. Runtime caps the count.
   fs.writeFileSync(path.join(DIST, 'rulesets', 'regex.json'), JSON.stringify(regexRules));
   stats.regexRules = regexRules.length;
 
+  // Popup filters
+  const popups = [];
+  for (const e of popupEntries) {
+    if (badfilters.has(e.key)) { drop('badfilter'); continue; }
+    popups.push({ l: e.list, ...e.p });
+  }
+  fs.writeFileSync(path.join(DIST, 'rulesets', 'popup.json'), JSON.stringify(popups));
+  stats.popupFilters = popups.length;
+
   // Cosmetic
   const unhideAll = genericUnhideAll;
-  const genericKeyed = {}, genericHigh = [];
-  for (const sel of genericHide) {
-    if (unhideAll.has(sel)) continue;
-    const k = genericKey(sel);
-    if (k) (genericKeyed[k] ||= []).push(sel); else genericHigh.push(sel);
+  const emitStore = st => {
+    const keyed = {}, high = [];
+    for (const sel of st.genericHide) {
+      if (unhideAll.has(sel)) continue;
+      const k = genericKey(sel);
+      if (k) (keyed[k] ||= []).push(sel); else high.push(sel);
+    }
+    const spec = {};
+    for (const [h, e] of st.specific) {
+      const o = {};
+      const hide = [...e.hide].filter(x => !unhideAll.has(x));
+      if (hide.length) o.h = hide;
+      if (e.unhide.size) o.u = [...e.unhide];
+      if (e.style.size) o.s = [...e.style];
+      if (e.proc.size) o.p = [...e.proc];
+      if (Object.keys(o).length) spec[h] = o;
+    }
+    return { generic: { keyed, high }, specific: spec };
+  };
+  fs.mkdirSync(path.join(DIST, 'cosmetic', 'regional'), { recursive: true });
+  const cosmeticFiles = {};
+  let specificOut = {}, coreGeneric = { keyed: {}, high: [] };
+  for (const [key, st] of stores) {
+    const out = emitStore(st);
+    if (key === 'core') {
+      specificOut = out.specific; coreGeneric = out.generic;
+      fs.writeFileSync(path.join(DIST, 'cosmetic', 'generic.json'), JSON.stringify(out.generic));
+      fs.writeFileSync(path.join(DIST, 'cosmetic', 'specific.json'), JSON.stringify(out.specific));
+    } else {
+      fs.writeFileSync(path.join(DIST, 'cosmetic', 'regional', `${key}.json`), JSON.stringify(out));
+      cosmeticFiles[key] = `cosmetic/regional/${key}.json`;
+    }
   }
-  const specificOut = {};
-  for (const [h, e] of specific) {
-    const o = {};
-    const hide = [...e.hide].filter(s => !unhideAll.has(s));
-    if (hide.length) o.h = hide;
-    if (e.unhide.size) o.u = [...e.unhide];
-    if (e.style.size) o.s = [...e.style];
-    if (e.proc.size) o.p = [...e.proc];
-    if (Object.keys(o).length) specificOut[h] = o;
-  }
-  fs.writeFileSync(path.join(DIST, 'cosmetic', 'generic.json'), JSON.stringify({ keyed: genericKeyed, high: genericHigh }));
-  fs.writeFileSync(path.join(DIST, 'cosmetic', 'specific.json'), JSON.stringify(specificOut));
+  fs.writeFileSync(path.join(DIST, 'cosmetic', 'regional', 'index.json'), JSON.stringify(cosmeticFiles));
   fs.writeFileSync(path.join(DIST, 'cosmetic', 'off.json'), JSON.stringify({
     generic: [...cosmeticOff.generic], specific: [...cosmeticOff.specific], all: [...cosmeticOff.all],
   }));
   const proceduralHosts = Object.keys(specificOut).filter(h => specificOut[h].p);
-  stats.cosmetic = { genericKeyed: Object.keys(genericKeyed).length, genericHigh: genericHigh.length,
-    specificHosts: Object.keys(specificOut).length, proceduralHosts: proceduralHosts.length };
+  stats.cosmetic = { genericKeyed: Object.keys(coreGeneric.keyed).length, genericHigh: coreGeneric.high.length,
+    specificHosts: Object.keys(specificOut).length, proceduralHosts: proceduralHosts.length,
+    regionalStores: Object.keys(cosmeticFiles).length };
 
   // Scriptlets: one MAIN-world file per scriptlet, registered only on the hosts that use it.
   const scriptletIndex = [];
