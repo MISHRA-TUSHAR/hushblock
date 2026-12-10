@@ -17,7 +17,10 @@ globalThis.document = {
 };
 globalThis.MutationObserver = class { constructor(fn) { this.fn = fn; } observe() {} };
 globalThis.Node = class { appendChild(x) { return x; } };
-globalThis.HTMLIFrameElement = class extends Node {};
+globalThis.HTMLIFrameElement = class extends Node {
+  getAttribute(n) { return this[n]; }
+  get contentWindow() { return this._win; }
+};
 class FakeXHR {
   open(m, url) { this._url = url; this.readyState = 0; }
   send() { this.readyState = 4; }
@@ -80,8 +83,11 @@ let normal = false; await Promise.resolve().then(() => { normal = true; }); asse
 const t0 = Date.now(); await new Promise(r => setTimeout(function () { r(); /* [native code] */ }, 17000)); 
 assert.ok(Date.now() - t0 < 1000); ok('17 s [native code] timer fast-forwarded');
 
-const iframe = new HTMLIFrameElement(); iframe.src = 'about:blank'; iframe.contentWindow = { fetch: 'clean' };
-new Node().appendChild(iframe); assert.equal(iframe.contentWindow.fetch, window.fetch); ok('about:blank iframe gets hooked fetch');
+const iframe = new HTMLIFrameElement(); iframe.src = 'about:blank'; iframe._win = { fetch: 'clean' };
+assert.equal(iframe.contentWindow.fetch, window.fetch); ok('about:blank iframe gets hooked fetch');
+const other = new HTMLIFrameElement(); other.src = 'https://www.youtube.com/embed/x'; other._win = { fetch: 'own' };
+assert.equal(other.contentWindow.fetch, 'own'); ok('real iframes keep their own fetch');
+assert.equal(Node.prototype.appendChild.toString().includes('return x'), true); ok('appendChild left unhooked');
 
 // SSAP: 2 ads (15 s + 30 s) stitched before 600 s of content.
 window.yt = { config_: { EXPERIMENT_FLAGS: { html5_enable_ssap_entity_id: true } } };

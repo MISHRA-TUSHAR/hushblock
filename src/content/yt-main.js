@@ -17,7 +17,7 @@
 //   4. Anti-adblock: remove the "Ad blockers are not allowed" enforcement message from
 //      responses and initial data, neutralise onAbnormalityDetected, and fast-forward
 //      the 17 s detection timer.
-//   5. about:blank iframes get our hooked fetch.
+//   5. about:blank iframes get our hooked fetch (via the contentWindow getter).
 // content/yt-skip.js is the DOM fallback (skips ads, removes the popup, resumes video).
 (() => {
   'use strict';
@@ -226,18 +226,33 @@
 
   // ------------------------------------------------------------ 5. about:blank iframes
 
+  // Hooked on the contentWindow getter, not appendChild: YouTube must read contentWindow to
+  // borrow a clean fetch, and a hook on the insertion path would sit on the stack when Chrome
+  // blocks scripts in YouTube's own sandboxed about:blank frames, so the warning would
+  // be attributed to this file.
   safely(() => {
-    Node.prototype.appendChild = new Proxy(Node.prototype.appendChild, {
-      apply(t, self, args) {
-        const r = Reflect.apply(t, self, args);
-        try {
-          if (r instanceof HTMLIFrameElement && (r.src === '' || r.src === 'about:blank') && r.contentWindow) {
-            r.contentWindow.fetch = window.fetch;
-            r.contentWindow.Request = window.Request;
+    const proto = HTMLIFrameElement.prototype;
+    const desc = Object.getOwnPropertyDescriptor(proto, 'contentWindow');
+    if (!desc || !desc.get) return;
+    const done = new WeakSet();
+    Object.defineProperty(proto, 'contentWindow', {
+      ...desc,
+      get: new Proxy(desc.get, {
+        apply(t, self, args) {
+          const w = Reflect.apply(t, self, args);
+          if (w && !done.has(w)) {
+            try {
+              const src = self.getAttribute('src');
+              if ((!src || src === 'about:blank') && w.fetch !== window.fetch) {
+                w.fetch = window.fetch;
+                w.Request = window.Request;
+              }
+              done.add(w);
+            } catch { /* cross-origin or opaque sandbox */ }
           }
-        } catch { /* cross-origin */ }
-        return r;
-      },
+          return w;
+        },
+      }),
     });
   });
 
