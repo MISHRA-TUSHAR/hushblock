@@ -243,8 +243,12 @@
           if (w && !done.has(w)) {
             try {
               const src = self.getAttribute('src');
-              if ((!src || src === 'about:blank') && w.fetch !== window.fetch) {
-                w.fetch = window.fetch;
+              if (!src || src === 'about:blank') {
+                // Proxy the frame's own native fetch (so toString stays native) and call
+                // our hooked top-level fetch with the top window as receiver: a native fetch
+                // called with another realm's window can throw "Illegal invocation".
+                const top = window.fetch;
+                w.fetch = new Proxy(w.fetch, { apply: (t, self, args) => Reflect.apply(top, window, args) });
                 w.Request = window.Request;
               }
               done.add(w);

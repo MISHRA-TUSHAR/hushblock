@@ -83,8 +83,13 @@ let normal = false; await Promise.resolve().then(() => { normal = true; }); asse
 const t0 = Date.now(); await new Promise(r => setTimeout(function () { r(); /* [native code] */ }, 17000)); 
 assert.ok(Date.now() - t0 < 1000); ok('17 s [native code] timer fast-forwarded');
 
-const iframe = new HTMLIFrameElement(); iframe.src = 'about:blank'; iframe._win = { fetch: 'clean' };
-assert.equal(iframe.contentWindow.fetch, window.fetch); ok('about:blank iframe gets hooked fetch');
+const iframe = new HTMLIFrameElement(); iframe.src = 'about:blank';
+let frameNativeCalled = false;
+iframe._win = { fetch: function fetch() { frameNativeCalled = true; } };
+const viaFrame = await (await iframe.contentWindow.fetch.call(iframe._win, 'https://www.youtube.com/youtubei/v1/player?a=1')).json();
+assert.equal(frameNativeCalled, false); assert.ok(!('adPlacements' in viaFrame));
+ok('about:blank iframe fetch goes through the hook (receiver-safe)');
+assert.equal(iframe.contentWindow, iframe._win); assert.equal(iframe.contentWindow.fetch, iframe.contentWindow.fetch); ok('iframe hooked once');
 const other = new HTMLIFrameElement(); other.src = 'https://www.youtube.com/embed/x'; other._win = { fetch: 'own' };
 assert.equal(other.contentWindow.fetch, 'own'); ok('real iframes keep their own fetch');
 assert.equal(Node.prototype.appendChild.toString().includes('return x'), true); ok('appendChild left unhooked');
