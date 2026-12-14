@@ -33,8 +33,10 @@
 - **Scriptlets**: 40+ original implementations of the uBO scriptlets the lists use
   (`json-prune-fetch-response`, `set-constant`, `abort-on-property-read`, …), injected only
   on the sites that need them.
-- **YouTube**: ad data is stripped from player responses, Shorts ads are removed, ads stitched
-  into the video stream (SSAP) are skipped, and the anti-adblock popup is suppressed.
+- **YouTube**: uBlock's YouTube filters by default. The optional "Extra YouTube blocking" switch
+  also strips ad data from player responses, removes Shorts ads, skips ads stitched into the
+  video stream (SSAP) and suppresses the anti-adblock popup. It is off by default because
+  YouTube can detect it and refuse to play (error 282054944).
 - **Spotify web player**: ads are removed from the play queue before they play. A silent clip
   stands in for any ad audio that still loads, and the tab is muted as a last resort.
 - **Toolbar popup**: global switch, per-site switch, blocked-request and closed-popup counts,

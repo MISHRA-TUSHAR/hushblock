@@ -11,8 +11,10 @@ const ALLOWLIST_RULE_ID = 1;
 const REGEX_RULE_BASE = 1000;
 const STATIC_SCRIPTS = [
   { id: 'cosmetic', js: ['content/cosmetic.js'], matches: ['<all_urls>'], runAt: 'document_start', allFrames: true, matchOriginAsFallback: true },
-  { id: 'yt-main', js: ['content/yt-main.js'], matches: ['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*'], runAt: 'document_start', world: 'MAIN', allFrames: true },
-  { id: 'yt-skip', js: ['content/yt-skip.js'], matches: ['*://*.youtube.com/*'], runAt: 'document_idle' },
+  // YouTube extras are opt-in (setting ytExtra): by default YouTube gets the filter lists
+  // only, like uBO Lite, because YouTube flags extra tampering (error 282054944).
+  { id: 'yt-main', ytExtra: true, js: ['content/yt-main.js'], matches: ['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*'], runAt: 'document_start', world: 'MAIN', allFrames: true },
+  { id: 'yt-skip', ytExtra: true, js: ['content/yt-skip.js'], matches: ['*://*.youtube.com/*'], runAt: 'document_idle' },
   { id: 'spotify-main', js: ['content/spotify-main.js'], matches: ['*://open.spotify.com/*'], runAt: 'document_start', world: 'MAIN' },
   { id: 'spotify', js: ['content/spotify.js'], matches: ['*://open.spotify.com/*'], runAt: 'document_idle' },
 ];
@@ -25,13 +27,13 @@ const hostOf = url => { try { return new URL(url).hostname; } catch { return '';
 // lists: { [listId]: true | false } explicit user choices; missing = default
 // (core lists on, regional lists on when they match the browser's languages/countries).
 async function getSettings() {
-  const s = await chrome.storage.local.get(['enabled', 'allowlist', 'lists', 'disabledLists']);
+  const s = await chrome.storage.local.get(['enabled', 'allowlist', 'lists', 'disabledLists', 'ytExtra']);
   const lists = s.lists || {};
   if (s.disabledLists) { // migrate pre-1.1 setting
     for (const id of s.disabledLists) lists[id] = false;
     chrome.storage.local.set({ lists }).then(() => chrome.storage.local.remove('disabledLists'));
   }
-  return { enabled: s.enabled !== false, allowlist: s.allowlist || [], lists };
+  return { enabled: s.enabled !== false, allowlist: s.allowlist || [], lists, ytExtra: s.ytExtra === true };
 }
 
 let metaPromise = null;
@@ -312,7 +314,7 @@ async function doSync() {
     const excludeMatches = settings.allowlist.flatMap(h => [`*://${h}/*`, `*://*.${h}/*`]);
     const scriptlets = await getJSON('scriptlets/index.json');
     const scripts = [
-      ...STATIC_SCRIPTS.map(s => ({ ...s })),
+      ...STATIC_SCRIPTS.filter(s => !s.ytExtra || settings.ytExtra).map(({ ytExtra, ...s }) => s),
       ...scriptlets.filter(s => s.matches.length).map(s => ({
         id: s.id, js: [s.file], matches: s.matches, runAt: 'document_start',
         world: 'MAIN', allFrames: true, matchOriginAsFallback: true,
@@ -348,7 +350,7 @@ chrome.alarms.onAlarm.addListener(a => { if (a.name === UPDATE_ALARM) checkForNe
 chrome.runtime.onInstalled.addListener(() => sync());
 chrome.runtime.onStartup.addListener(() => sync());
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && ('enabled' in changes || 'allowlist' in changes || 'lists' in changes)) sync();
+  if (area === 'local' && ('enabled' in changes || 'allowlist' in changes || 'lists' in changes || 'ytExtra' in changes)) sync();
 });
 
 // ---------------------------------------------------------------------------- messages

@@ -10,9 +10,6 @@ open.spotify.com##[data-testid="home-ad-card"]
 open.spotify.com##[data-testid="billboard-ad"]
 ! YouTube: belt-and-braces on top of uBO's own rules
 ||youtube.com/pagead/
-||youtube.com/api/stats/ads
-||youtube.com/get_midroll_
-||youtube.com/pcs/activeview
 ||youtube.com/youtubei/v1/player/ad_break
 ||youtube.com/get_video_info?*adunit
 www.youtube.com,m.youtube.com##ytd-ad-slot-renderer

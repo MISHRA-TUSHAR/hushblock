@@ -6,12 +6,15 @@ const $ = id => document.getElementById(id);
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   let host = '';
   try { host = new URL(tab.url).hostname.replace(/^www\./, ''); } catch { /* chrome:// pages */ }
-  const s = await chrome.storage.local.get(['enabled', 'allowlist', 'lists']);
+  const s = await chrome.storage.local.get(['enabled', 'allowlist', 'lists', 'ytExtra']);
   const enabled = s.enabled !== false, allowlist = s.allowlist || [];
   const overrides = s.lists || {};
 
   $('enabled').checked = enabled;
   $('enabled').onchange = e => chrome.storage.local.set({ enabled: e.target.checked });
+
+  $('ytextra').checked = s.ytExtra === true;
+  $('ytextra').onchange = e => chrome.storage.local.set({ ytExtra: e.target.checked });
 
   $('host').textContent = host || 'this page';
   $('site').disabled = !host;
