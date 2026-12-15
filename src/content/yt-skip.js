@@ -43,3 +43,33 @@ function removeEnforcementPopup() {
 
 setInterval(() => { skipAds(); removeEnforcementPopup(); }, 300);
 new MutationObserver(removeEnforcementPopup).observe(document.documentElement, { childList: true, subtree: true });
+
+// YouTube Music audio-ad skip (runs only on music.youtube.com).
+// Detects ad-playing state via multiple signals and clicks Next.
+if (location.hostname === 'music.youtube.com') {
+  let ytmMutedByUs = false;
+  function skipYtmAd() {
+    // Signal 1: .ytmusic-player-bar[has-advertisement] attribute
+    const bar = document.querySelector('ytmusic-player-bar');
+    const isAd = bar && (
+      bar.hasAttribute('has-advertisement') ||
+      !!bar.querySelector('.advertisement-string, [slot="skip-ad"], .ytmusic-ad-module') ||
+      !!document.querySelector('ytmusic-player-queue-item[selected] [badge-style="BADGE_STYLE_TYPE_AD"]')
+    );
+
+    const video = document.querySelector('video');
+    if (isAd && video) {
+      if (!video.muted) { video.muted = true; ytmMutedByUs = true; }
+      // Try dedicated skip; fall back to Next button.
+      const skip = document.querySelector('[slot="skip-ad"], .ytmusic-ad-module button');
+      if (skip) { skip.click(); return; }
+      const next = document.querySelector('.next-button, ytmusic-player-bar #next-button, [data-testid="next"]');
+      if (next) next.click();
+    } else if (video && ytmMutedByUs) {
+      video.muted = false;
+      ytmMutedByUs = false;
+    }
+  }
+  setInterval(skipYtmAd, 500);
+  new MutationObserver(skipYtmAd).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['has-advertisement'] });
+}

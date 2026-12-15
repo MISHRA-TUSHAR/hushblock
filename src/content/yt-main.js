@@ -22,17 +22,22 @@
 (() => {
   'use strict';
   const safely = fn => { try { fn(); } catch (e) { /* never break YouTube */ } };
-  const AD_KEYS = ['adPlacements', 'adSlots', 'playerAds'];
+  const AD_KEYS = ['adPlacements', 'adSlots', 'playerAds', 'legacyImportant'];
   const ENFORCEMENT = /enforcementMessageViewModel|adBlockMessageViewModel/i;
 
   // ------------------------------------------------------------ cleaners
 
-  function stripAds(o) {
-    if (!o || typeof o !== 'object') return false;
+  function stripAds(o, depth = 0) {
+    if (!o || typeof o !== 'object' || depth > 20) return false;
     let changed = false;
+    if (Array.isArray(o)) {
+      for (const x of o) changed = stripAds(x, depth + 1) || changed;
+      return changed;
+    }
     for (const k of AD_KEYS) if (k in o) { delete o[k]; changed = true; }
-    if (o.playerResponse && typeof o.playerResponse === 'object') changed = stripAds(o.playerResponse) || changed;
-    if (Array.isArray(o)) for (const x of o) changed = stripAds(x) || changed;
+    for (const v of Object.values(o)) {
+      if (v && typeof v === 'object') changed = stripAds(v, depth + 1) || changed;
+    }
     return changed;
   }
 
@@ -83,7 +88,7 @@
   }
 
   // Which cleaners apply to a URL. null = leave it alone.
-  const PLAYER_URL = /\/youtubei\/v1\/player|\/playlist\?list=|watch\?[tv]=|get_watch\?/;
+  const PLAYER_URL = /\/youtubei\/v1\/(?:player|music\/)|play(?:list\?list=|back)|watch\?[tv]=|get_watch\?/;
   const REEL_URL = /\/youtubei\/v1\/reel\//;
   function cleanersFor(url) {
     if (/get_drm_license/.test(url)) return null;
@@ -94,7 +99,7 @@
   }
 
   // Quick text test so we only parse responses that can contain something to remove.
-  const worthParsing = text => /adPlacements|adSlots|playerAds|nforcementMessage|adBlockMessage|isAd/.test(text);
+  const worthParsing = text => /adPlacements|adSlots|playerAds|legacyImportant|nforcementMessage|adBlockMessage|isAd|adType/.test(text);
 
   // ------------------------------------------------------------ 1/4. initial page data
 
