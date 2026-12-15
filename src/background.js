@@ -13,6 +13,11 @@ const STATIC_SCRIPTS = [
   { id: 'cosmetic', js: ['content/cosmetic.js'], matches: ['<all_urls>'], runAt: 'document_start', allFrames: true, matchOriginAsFallback: true },
   // YouTube extras are opt-in (setting ytExtra): by default YouTube gets the filter lists
   // only, like uBO Lite, because YouTube flags extra tampering (error 282054944).
+  // music.youtube.com: same yt-main layer but always on. YouTube Music's audio ads come
+  // through /youtubei/v1/player just like video ads; yt-main's fetch/XHR proxy strips them.
+  // 282054944 detection appears specific to the video player (www.youtube.com), not music.
+  { id: 'ytm-main', js: ['content/yt-main.js'], matches: ['*://music.youtube.com/*'], runAt: 'document_start', world: 'MAIN', allFrames: true },
+  { id: 'ytm-skip', js: ['content/yt-skip.js'], matches: ['*://music.youtube.com/*'], runAt: 'document_idle' },
   { id: 'yt-main', ytExtra: true, js: ['content/yt-main.js'], matches: ['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*'], runAt: 'document_start', world: 'MAIN', allFrames: true },
   { id: 'yt-skip', ytExtra: true, js: ['content/yt-skip.js'], matches: ['*://*.youtube.com/*'], runAt: 'document_idle' },
   { id: 'spotify-main', js: ['content/spotify-main.js'], matches: ['*://open.spotify.com/*'], runAt: 'document_start', world: 'MAIN' },
